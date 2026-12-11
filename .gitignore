@@ -1,0 +1,14 @@
+# Rust 构建产物
+/target/
+**/*.rs.bk
+
+# 本机运行时配置与日志
+/config.ini
+/log/
+
+# IDE 配置
+/.idea/
+
+# 系统临时文件
+*.tmp
+*.bak
