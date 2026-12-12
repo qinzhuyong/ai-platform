@@ -8,6 +8,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -163,11 +164,6 @@ struct Config {
     llama_dir: String,
     backend: String,
     model_dir: String,
-    shard1: String,
-    shard2: String,
-    mmproj: String,
-    need1_mb: u64,
-    need2_mb: u64,
     host: String,
     port: u16,
     port_mode: String,
@@ -177,18 +173,7 @@ struct Config {
     v100_count: u16,
     v100_vram_gb: u32,
     v100_threads: u16,
-    ngl: u16,
-    spec_type: String,
-    spec_n_max: u16,
-    kv: String,
-    reasoning: bool,
     metrics: bool,
-    use_mmproj: bool,
-    ctx: String,
-    batch: String,
-    ubatch: String,
-    split_mode: String,
-    device_groups: String,
     interval_secs: u64,
     log_dir: String,
     out_dir: String,
@@ -211,11 +196,6 @@ fn default_config() -> Config {
         llama_dir: "C:\\AI\\llama-cuda".to_string(),
         backend: "auto".to_string(),
         model_dir: "C:\\AI\\model".to_string(),
-        shard1: "Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf".to_string(),
-        shard2: "Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf".to_string(),
-        mmproj: "mmproj-F16.gguf".to_string(),
-        need1_mb: 23574,
-        need2_mb: 10986,
         host: "127.0.0.1".to_string(),
         port: 18080,
         port_mode: "auto".to_string(),
@@ -225,18 +205,7 @@ fn default_config() -> Config {
         v100_count: 1,
         v100_vram_gb: 16,
         v100_threads: 20,
-        ngl: 999,
-        spec_type: "draft-mtp".to_string(),
-        spec_n_max: 3,
-        kv: "q8_0".to_string(),
-        reasoning: false,
         metrics: true,
-        use_mmproj: false,
-        ctx: String::new(),
-        batch: String::new(),
-        ubatch: String::new(),
-        split_mode: String::new(),
-        device_groups: String::new(),
         interval_secs: 5,
         log_dir: "C:\\AI\\bin\\log".to_string(),
         out_dir: "C:\\AI\\bin".to_string(),
@@ -336,11 +305,6 @@ fn load_config(base: &Path) -> Config {
                     ("paths", "llama_dir") => cfg.llama_dir = val,
                     ("paths", "backend") => cfg.backend = val,
                     ("paths", "model_dir") => cfg.model_dir = val,
-                    ("paths", "shard1") => cfg.shard1 = val,
-                    ("paths", "shard2") => cfg.shard2 = val,
-                    ("paths", "mmproj") => cfg.mmproj = val,
-                    ("paths", "need1_mb") => cfg.need1_mb = val.parse().unwrap_or(cfg.need1_mb),
-                    ("paths", "need2_mb") => cfg.need2_mb = val.parse().unwrap_or(cfg.need2_mb),
                     ("server", "host") => cfg.host = val,
                     ("server", "port") => cfg.port = val.parse().unwrap_or(cfg.port),
                     ("server", "port_mode") => cfg.port_mode = val,
@@ -350,18 +314,7 @@ fn load_config(base: &Path) -> Config {
                     ("gpu", "v100_count") => cfg.v100_count = val.parse().unwrap_or(cfg.v100_count),
                     ("gpu", "v100_vram_gb") => cfg.v100_vram_gb = val.parse().unwrap_or(cfg.v100_vram_gb),
                     ("gpu", "v100_threads") => cfg.v100_threads = val.parse().unwrap_or(cfg.v100_threads),
-                    ("gpu", "ngl") => cfg.ngl = val.parse().unwrap_or(cfg.ngl),
-                    ("spec", "type") => cfg.spec_type = val,
-                    ("spec", "n_max") => cfg.spec_n_max = val.parse().unwrap_or(cfg.spec_n_max),
-                    ("advanced", "kv") => cfg.kv = val,
-                    ("advanced", "reasoning") => cfg.reasoning = parse_bool(&val),
                     ("advanced", "metrics") => cfg.metrics = parse_bool(&val),
-                    ("advanced", "use_mmproj") => cfg.use_mmproj = parse_bool(&val),
-                    ("advanced", "ctx") => cfg.ctx = val,
-                    ("advanced", "batch") => cfg.batch = val,
-                    ("advanced", "ubatch") => cfg.ubatch = val,
-                    ("advanced", "split_mode") => cfg.split_mode = val,
-                    ("advanced", "device_groups") => cfg.device_groups = val,
                     ("monitor", "interval_secs") => {
                         cfg.interval_secs = val.parse().unwrap_or(cfg.interval_secs)
                     }
@@ -426,53 +379,27 @@ fn config_to_ini(cfg: &Config) -> String {
     s.push_str("# 推理后端: auto=显卡支持 CUDA 则用 GPU, 否则纯 CPU / cuda=强制 GPU / cpu=强制纯 CPU\n");
     s.push_str(&format!("backend={}\n", cfg.backend));
     s.push_str("# 模型根目录, 程序会自动扫描该目录下所有 .gguf 大模型\n");
-    s.push_str(&format!("model_dir={}\n", cfg.model_dir));
-    s.push_str("# 默认模型分片 (模型列表未命中时使用)\n");
-    s.push_str(&format!("shard1={}\n", cfg.shard1));
-    s.push_str(&format!("shard2={}\n", cfg.shard2));
-    s.push_str("# 视觉模块 (可选)\n");
-    s.push_str(&format!("mmproj={}\n", cfg.mmproj));
-    s.push_str("# 默认分片预期大小 (MB, 用于模型校验进度)\n");
-    s.push_str(&format!("need1_mb={}\n", cfg.need1_mb));
-    s.push_str(&format!("need2_mb={}\n\n", cfg.need2_mb));
+    s.push_str(&format!("model_dir={}\n\n", cfg.model_dir));
     s.push_str("[server]\n");
     s.push_str(&format!("host={}\n", cfg.host));
-    s.push_str("# 基端口: auto 模式下第 N 个实例使用 port+N; fixed 模式下全部使用 port\n");
+    s.push_str("# 基端口: auto 模式下从 port 起按顺序分配空闲端口; fixed 模式下全部使用 port\n");
     s.push_str(&format!("port={}\n", cfg.port));
     s.push_str("# 端口模式: auto=每个实例独立端口 / fixed=全部统一使用同一个端口\n");
     s.push_str(&format!("port_mode={}\n\n", cfg.port_mode));
     s.push_str("[gpu]\n");
     s.push_str("# 当前显卡推荐配置基准: 显卡数量 (1-200) 与单卡显存\n");
     s.push_str(&format!("count={}\n", cfg.count));
-    s.push_str("# 单卡显存 (GB), 检测到 GPU 时自动取实际值\n");
+    s.push_str("# 单卡显存 (GB), 检测到 GPU 时自动取最小单卡实际值 (异构多卡按最小卡计算)\n");
     s.push_str(&format!("vram_gb={}\n", cfg.vram_gb));
     s.push_str("# CPU 线程数\n");
     s.push_str(&format!("threads={}\n", cfg.threads));
     s.push_str("# V100 默认配置基准: 显卡数量 / 单卡显存 (默认 16, 可改为 32) / 线程数\n");
     s.push_str(&format!("v100_count={}\n", cfg.v100_count));
     s.push_str(&format!("v100_vram_gb={}\n", cfg.v100_vram_gb));
-    s.push_str(&format!("v100_threads={}\n", cfg.v100_threads));
-    s.push_str("# 卸载到 GPU 的层数 (999 表示全部)\n");
-    s.push_str(&format!("ngl={}\n\n", cfg.ngl));
-    s.push_str("[spec]\n");
-    s.push_str("# 投机解码类型 (MTP 内嵌尾块, 留空则关闭)\n");
-    s.push_str(&format!("type={}\n", cfg.spec_type));
-    s.push_str(&format!("n_max={}\n\n", cfg.spec_n_max));
+    s.push_str(&format!("v100_threads={}\n\n", cfg.v100_threads));
     s.push_str("[advanced]\n");
-    s.push_str("# KV 缓存量化类型\n");
-    s.push_str(&format!("kv={}\n", cfg.kv));
-    s.push_str("# 是否开启推理/思考输出 (on/off)\n");
-    s.push_str(&format!("reasoning={}\n", onoff(cfg.reasoning)));
     s.push_str("# 是否开启 /metrics 端点 (on/off)\n");
-    s.push_str(&format!("metrics={}\n", onoff(cfg.metrics)));
-    s.push_str("# 是否加载视觉模块 (on/off)\n");
-    s.push_str(&format!("use_mmproj={}\n", onoff(cfg.use_mmproj)));
-    s.push_str("# 以下留空时按显卡数量自动套用优化值, 填写则覆盖自动值\n");
-    s.push_str(&format!("ctx={}\n", cfg.ctx));
-    s.push_str(&format!("batch={}\n", cfg.batch));
-    s.push_str(&format!("ubatch={}\n", cfg.ubatch));
-    s.push_str(&format!("split_mode={}\n", cfg.split_mode));
-    s.push_str(&format!("device_groups={}\n\n", cfg.device_groups));
+    s.push_str(&format!("metrics={}\n\n", onoff(cfg.metrics)));
     s.push_str("[monitor]\n");
     s.push_str("# 监控采样间隔 (秒)\n");
     s.push_str(&format!("interval_secs={}\n", cfg.interval_secs));
@@ -521,11 +448,20 @@ fn save_config(base: &Path, cfg: &Config) -> Result<(), String> {
     std::fs::write(&ini, config_to_ini(cfg))
         .map_err(|e| format!("写入 {} 失败: {e}", ini.display()))
 }
-fn auto_port(cfg: &Config, slot: usize) -> u16 {
+fn auto_port(cfg: &Config, slot: usize, taken: &[u16]) -> u16 {
     if cfg.port_mode.eq_ignore_ascii_case("fixed") {
-        cfg.port
-    } else {
-        cfg.port.saturating_add(slot as u16)
+        return cfg.port;
+    }
+    let base = cfg.port.max(1);
+    let mut p = base.saturating_add((slot as u16).min(1024));
+    loop {
+        if !taken.contains(&p) {
+            return p;
+        }
+        if p >= u16::MAX {
+            return base;
+        }
+        p += 1;
     }
 }
 
@@ -636,6 +572,10 @@ fn is_moe(name: &str) -> bool {
     false
 }
 
+fn is_mtp(name: &str) -> bool {
+    name.to_ascii_lowercase().contains("mtp")
+}
+
 fn est_layers(params_b: f32, moe: bool) -> u32 {
     if params_b <= 0.0 {
         return 32;
@@ -660,15 +600,15 @@ fn est_layers(params_b: f32, moe: bool) -> u32 {
     } else if params_b <= 4.5 {
         36
     } else if params_b <= 10.0 {
-        32
+        40
     } else if params_b <= 16.0 {
         48
     } else if params_b <= 24.0 {
-        40
+        56
     } else if params_b <= 34.0 {
         64
     } else if params_b <= 45.0 {
-        56
+        72
     } else if params_b <= 80.0 {
         80
     } else {
@@ -737,7 +677,7 @@ fn recommend_cpu(model: &ModelEntry, p: &mut ModelProfile) -> ModelProfile {
 
     p.kv = "q8_0".to_string();
     p.use_mmproj = model.mmproj.is_some();
-    p.ctx = if model.params_b <= 0.0 || model.params_b <= 10.0 {
+    p.ctx = if model.params_b <= 10.0 {
         16384
     } else if model.params_b <= 24.0 {
         8192
@@ -901,7 +841,7 @@ fn recommend_profile(model: &ModelEntry, count: u16, vram_gb: u32, threads: u16,
     p.batch = b;
     p.ubatch = ub.min(b);
 
-    p.spec_type = if moe && model.params_b >= 20.0 {
+    p.spec_type = if (moe && model.params_b >= 20.0) || is_mtp(&model.name) {
         "draft-mtp".to_string()
     } else {
         String::new()
@@ -930,6 +870,8 @@ fn profile_of(cfg: &Config, model: &ModelEntry, cuda: bool) -> ModelProfile {
         if p.auto {
             let mut fresh = recommend_profile(model, cfg.count, cfg.vram_gb, cfg.threads, cuda);
             fresh.name = p.name.clone();
+            fresh.use_mmproj = p.use_mmproj && model.mmproj.is_some();
+            fresh.reasoning = p.reasoning;
             return fresh;
         }
         return p.clone();
@@ -953,7 +895,7 @@ fn sync_profiles(cfg: &mut Config, models: &[ModelEntry], cuda: bool) -> usize {
                     p.groups = fresh.groups;
                     p.spec_type = fresh.spec_type;
                     p.spec_n_max = fresh.spec_n_max;
-                    p.use_mmproj = fresh.use_mmproj;
+                    p.use_mmproj = p.use_mmproj && m.mmproj.is_some();
                     p.note = fresh.note;
                     p.threads = fresh.threads;
                 }
@@ -963,6 +905,9 @@ fn sync_profiles(cfg: &mut Config, models: &[ModelEntry], cuda: bool) -> usize {
                 added += 1;
             }
         }
+    }
+    if !models.is_empty() {
+        cfg.profiles.retain(|p| models.iter().any(|m| m.name == p.name));
     }
     added
 }
@@ -1020,6 +965,117 @@ fn collect_gguf(dir: &Path, depth: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn gguf_u32(buf: &[u8], pos: &mut usize) -> Option<u32> {
+    let v = buf.get(*pos..*pos + 4)?;
+    *pos += 4;
+    Some(u32::from_le_bytes(v.try_into().ok()?))
+}
+
+fn gguf_u64(buf: &[u8], pos: &mut usize) -> Option<u64> {
+    let v = buf.get(*pos..*pos + 8)?;
+    *pos += 8;
+    Some(u64::from_le_bytes(v.try_into().ok()?))
+}
+
+fn gguf_meta_u64(path: &Path, suffix: &str) -> Option<u64> {
+    let fh = std::fs::File::open(path).ok()?;
+    let mut buf = Vec::new();
+    fh.take(16 * 1024 * 1024).read_to_end(&mut buf).ok()?;
+    if buf.len() < 24 || &buf[0..4] != b"GGUF" {
+        return None;
+    }
+    let ver = gguf_u32(&buf, &mut 4usize)?;
+    if !(2..=3).contains(&ver) {
+        return None;
+    }
+    let mut p = 8usize;
+    let _n_tensors = gguf_u64(&buf, &mut p)?;
+    let n_kv = gguf_u64(&buf, &mut p)?;
+    for _ in 0..n_kv {
+        let klen = gguf_u64(&buf, &mut p)? as usize;
+        let key = buf.get(p..p + klen)?.to_vec();
+        p += klen;
+        let ty = gguf_u32(&buf, &mut p)?;
+        let want = key.ends_with(suffix.as_bytes());
+        if want {
+            let val = match ty {
+                0 | 1 | 7 => buf.get(p).map(|b| *b as u64),
+                2 | 3 => buf
+                    .get(p..p + 2)
+                    .and_then(|b| b.try_into().ok())
+                    .map(|b: [u8; 2]| u16::from_le_bytes(b) as u64),
+                4 | 5 => buf
+                    .get(p..p + 4)
+                    .and_then(|b| b.try_into().ok())
+                    .map(|b: [u8; 4]| u32::from_le_bytes(b) as u64),
+                10 | 11 => buf
+                    .get(p..p + 8)
+                    .and_then(|b| b.try_into().ok())
+                    .map(|b: [u8; 8]| u64::from_le_bytes(b)),
+                _ => None,
+            };
+            if let Some(v) = val {
+                return Some(v);
+            }
+        }
+        match ty {
+            0 | 1 | 7 => p += 1,
+            2 | 3 => p += 2,
+            4 | 5 | 6 => p += 4,
+            10 | 11 | 12 => p += 8,
+            8 => {
+                let n = gguf_u64(&buf, &mut p)? as usize;
+                p += n;
+            }
+            9 => {
+                let et = gguf_u32(&buf, &mut p)?;
+                let n = gguf_u64(&buf, &mut p)?;
+                for _ in 0..n {
+                    match et {
+                        8 => {
+                            let m = gguf_u64(&buf, &mut p)? as usize;
+                            p += m;
+                        }
+                        0 | 1 | 7 => p += 1,
+                        2 | 3 => p += 2,
+                        4 | 5 | 6 => p += 4,
+                        10 | 11 | 12 => p += 8,
+                        _ => return None,
+                    }
+                }
+            }
+            _ => return None,
+        }
+    }
+    None
+}
+
+fn pick_mmproj(mmprojs: &[PathBuf], model: &Path, parent: &Path) -> Option<PathBuf> {
+    let cands: Vec<&PathBuf> = mmprojs
+        .iter()
+        .filter(|m| m.parent().map(|p| p == parent).unwrap_or(false))
+        .collect();
+    if cands.is_empty() {
+        return None;
+    }
+    let text_dim = gguf_meta_u64(model, "embedding_length");
+    let Some(text_dim) = text_dim else {
+        return Some(cands[0].clone());
+    };
+    if let Some(m) = cands
+        .iter()
+        .find(|m| gguf_meta_u64(m, "projection_dim") == Some(text_dim))
+    {
+        return Some((*m).clone());
+    }
+    let readable = cands.iter().all(|m| gguf_meta_u64(m, "projection_dim").is_some());
+    if readable {
+        None
+    } else {
+        Some(cands[0].clone())
+    }
+}
+
 fn scan_models(dir: &Path) -> Vec<ModelEntry> {
     let mut files: Vec<PathBuf> = Vec::new();
     collect_gguf(dir, 0, &mut files);
@@ -1041,10 +1097,7 @@ fn scan_models(dir: &Path) -> Vec<ModelEntry> {
             continue;
         }
         let parent = f.parent().unwrap_or(dir).to_path_buf();
-        let mp = mmprojs
-            .iter()
-            .find(|m| m.parent().map(|p| p == parent.as_path()).unwrap_or(false))
-            .cloned();
+        let mp = pick_mmproj(&mmprojs, f, &parent);
         let mmproj_mb = mp
             .as_ref()
             .and_then(|m| std::fs::metadata(m).ok())
@@ -1427,6 +1480,8 @@ fn http_get_raw(url: &str) -> Option<(u16, String)> {
         None => hostport.parse().ok()?,
     };
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(1500)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(1500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(1500)));
     let req = format!(
         "GET {} HTTP/1.1\r\nHost: {}\r\nAccept: */*\r\nConnection: close\r\n\r\n",
         path, hostport
@@ -1499,18 +1554,14 @@ fn stream_child(
         }
     };
     let pid = child.id();
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&log_path) {
-        let _ = writeln!(f, "===== 实例 {} 启动 {} =====", id, now_stamp());
-    }
+    append_log(&log_path, &format!("===== 实例 {} 启动 {} =====", id, now_stamp()));
     if let Some(out) = child.stdout.take() {
         let tx2 = tx.clone();
         let lp = log_path.clone();
         std::thread::spawn(move || {
             let reader = BufReader::new(out);
             for line in reader.lines().map_while(Result::ok) {
-                if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&lp) {
-                    let _ = writeln!(f, "{}", line);
-                }
+                append_log(&lp, &line);
                 let _ = tx2.send(Msg::Log(id, LogLine { time: now_hms(), color: log_line_color(&line, false), text: line }));
             }
         });
@@ -1521,9 +1572,7 @@ fn stream_child(
         std::thread::spawn(move || {
             let reader = BufReader::new(err);
             for line in reader.lines().map_while(Result::ok) {
-                if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&lp) {
-                    let _ = writeln!(f, "{}", line);
-                }
+                append_log(&lp, &line);
                 let _ = tx2.send(Msg::Log(id, LogLine { time: now_hms(), color: log_line_color(&line, true), text: line }));
             }
         });
@@ -2151,7 +2200,8 @@ impl App {
             return Some(pos);
         }
         let slot = self.instances.len();
-        let port = auto_port(&self.cfg, slot);
+        let taken: Vec<u16> = self.instances.iter().map(|x| x.port).collect();
+        let port = auto_port(&self.cfg, slot, &taken);
         let id = self.next_id;
         self.next_id += 1;
         let name = model.name.clone();
@@ -2449,15 +2499,43 @@ fn handle_cmd(app: &mut App, cmd: Cmd) {
             app.cfg.port_mode = if fixed { "fixed".to_string() } else { "auto".to_string() };
             app.draft.port_mode = app.cfg.port_mode.clone();
             let mode = app.cfg.port_mode.clone();
+            let mut saved = true;
             if let Err(e) = save_config(&app.base, &app.cfg) {
                 app.notice = e;
+                saved = false;
             } else {
                 app.notice = format!("端口模式已切换为 {}", mode);
             }
-            for (slot, inst) in app.instances.iter_mut().enumerate() {
-                if !inst.running {
-                    inst.port = auto_port(&app.cfg, slot);
+            let base = app.cfg.port;
+            let running: usize = app.instances.iter().filter(|x| x.running).count();
+            if fixed {
+                for inst in app.instances.iter_mut() {
+                    if !inst.running {
+                        inst.port = base;
+                    }
                 }
+            } else {
+                let mut taken: Vec<u16> = app
+                    .instances
+                    .iter()
+                    .filter(|x| x.running)
+                    .map(|x| x.port)
+                    .collect();
+                let mut slot = 0usize;
+                for inst in app.instances.iter_mut() {
+                    if inst.running {
+                        continue;
+                    }
+                    inst.port = auto_port(&app.cfg, slot, &taken);
+                    taken.push(inst.port);
+                    slot += 1;
+                }
+            }
+            if running > 0 && saved {
+                app.notice = format!(
+                    "端口模式已切换为 {}, 运行中的 {} 个实例保持原端口",
+                    mode, running
+                );
             }
         }
         Cmd::OpenLogDir => open_path(&app.cfg.log_dir),
@@ -2960,7 +3038,7 @@ fn detected_gpu(gpu: &[GpuInfo], fallback_cards: u16, fallback_vram: u32) -> (u1
         .iter()
         .map(|g| (g.mem_total / 1024.0).round() as u32)
         .filter(|v| *v > 0)
-        .max()
+        .min()
         .unwrap_or(fallback_vram.max(1));
     (gpu.len() as u16, vram.max(1), true)
 }
@@ -3620,8 +3698,17 @@ fn editor_window(app: &mut App, ctx: &egui::Context, cmd: &mut Option<Cmd>) {
                         });
 
                     ui.add_space(4.0);
+                    if mentry.mmproj.is_none() {
+                        p.use_mmproj = false;
+                    }
                     let mut mm = p.use_mmproj;
-                    if ui.checkbox(&mut mm, "加载视觉模块 (mmproj)").changed() {
+                    if ui
+                        .add_enabled(
+                            mentry.mmproj.is_some(),
+                            egui::Checkbox::new(&mut mm, "加载视觉模块 (mmproj)"),
+                        )
+                        .changed()
+                    {
                         p.use_mmproj = mm;
                     }
                     let mut rs = p.reasoning;
@@ -3658,16 +3745,19 @@ fn deploy_softgl(base: &Path) {
     }
 }
 
+static LOG_LOCK: Mutex<()> = Mutex::new(());
+
+fn append_log(path: &Path, text: &str) {
+    let _g = LOG_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{}", text);
+    }
+}
+
 fn write_log(base: &Path, text: &str) {
     let dir = base.join("log");
     let _ = std::fs::create_dir_all(&dir);
-    if let Ok(mut f) = OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("app.log"))
-    {
-        let _ = writeln!(f, "[{}] {}", now_stamp(), text);
-    }
+    append_log(&dir.join("app.log"), &format!("[{}] {}", now_stamp(), text));
 }
 
 fn run_native(base: &Path, renderer: eframe::Renderer) -> Result<(), String> {
@@ -3747,6 +3837,21 @@ mod tests {
             quant: parse_quant(name),
             kind: detect_kind(name),
         }
+    }
+
+    #[test]
+    fn gguf_meta_dims() {
+        let dir = Path::new("C:\\AI\\model\\qwen4-35B-A3B");
+        let mm = dir.join("mmproj-F16.gguf");
+        let mdl = dir.join("Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf");
+        if !mm.exists() || !mdl.exists() {
+            return;
+        }
+        let text = gguf_meta_u64(&mdl, "embedding_length").expect("text embedding_length");
+        let proj = gguf_meta_u64(&mm, "projection_dim").expect("mmproj projection_dim");
+        println!("text n_embd = {text}, mmproj projection_dim = {proj}");
+        assert!(text > 0 && proj > 0);
+        assert_eq!(pick_mmproj(&[mm.clone()], &mdl, dir), Some(mm));
     }
 
     #[test]
