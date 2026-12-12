@@ -4,10 +4,13 @@ cd /d "%~dp0.."
 
 set "GITHUB_URL=https://github.com/qinzhuyong/ai-platform.git"
 set "GITEE_URL=https://gitee.com/the-power-of-the-sword/ai-platform.git"
+set "RETRIES=4"
+set "RETRY_WAIT=5"
 
 echo ============================================================
 echo  ai-platform dual-remote sync
 echo  pull: github only    push: github + gitee
+echo  network retry: %RETRIES% attempts, %RETRY_WAIT%s interval
 echo ============================================================
 
 git rev-parse --git-dir >nul 2>&1
@@ -38,12 +41,15 @@ if "!BRANCH!"=="" (
 echo branch: !BRANCH!
 
 echo [2/6] pull from github only
-git fetch github --prune
+call :retry_fetch
 if errorlevel 1 goto :fail
 git pull --rebase --autostash github "!BRANCH!"
-if errorlevel 1 goto :fail
+if errorlevel 1 (
+    echo [HINT] pull/rebase failed, resolve conflicts then run: git rebase --continue
+    goto :fail
+)
 
-echo [3/6] stage and commit
+echo [3/6] stage and commit local changes
 git add -A
 git diff --cached --quiet
 if errorlevel 1 (
@@ -56,21 +62,64 @@ if errorlevel 1 (
 )
 
 echo [4/6] push github
-git push github "!BRANCH!"
+call :retry_push github
 if errorlevel 1 goto :fail
 
 echo [5/6] push gitee
-git push gitee "!BRANCH!"
+call :retry_push gitee
 if errorlevel 1 goto :fail
 
 echo [6/6] verify
 git log --oneline -1
 echo github HEAD:
-git ls-remote --heads github "!BRANCH!"
+call :retry_ls github
 echo gitee HEAD:
-git ls-remote --heads gitee "!BRANCH!"
+call :retry_ls gitee
 echo [OK] sync finished
 exit /b 0
+
+:retry_fetch
+set /a N=0
+:fetch_try
+set /a N+=1
+git fetch github --prune
+if not errorlevel 1 exit /b 0
+if !N! GEQ %RETRIES% (
+    echo [ERROR] git fetch failed after !N! attempts
+    exit /b 1
+)
+echo [WARN] git fetch failed ^(attempt !N!/%RETRIES%^), retry in %RETRY_WAIT%s ...
+timeout /t %RETRY_WAIT% /nobreak >nul
+goto :fetch_try
+
+:retry_push
+set "RM=%~1"
+set /a N=0
+:push_try
+set /a N+=1
+git push "!RM!" "!BRANCH!"
+if not errorlevel 1 exit /b 0
+if !N! GEQ %RETRIES% (
+    echo [ERROR] git push !RM! failed after !N! attempts
+    exit /b 1
+)
+echo [WARN] git push !RM! failed ^(attempt !N!/%RETRIES%^), retry in %RETRY_WAIT%s ...
+timeout /t %RETRY_WAIT% /nobreak >nul
+goto :push_try
+
+:retry_ls
+set "RM=%~1"
+set /a N=0
+:ls_try
+set /a N+=1
+git ls-remote --heads "!RM!" "!BRANCH!"
+if not errorlevel 1 exit /b 0
+if !N! GEQ %RETRIES% (
+    echo [WARN] git ls-remote !RM! failed, skip verify
+    exit /b 0
+)
+timeout /t %RETRY_WAIT% /nobreak >nul
+goto :ls_try
 
 :fail
 echo [ERROR] sync aborted, please check the output above

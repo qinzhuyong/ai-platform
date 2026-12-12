@@ -1,0 +1,24 @@
+# 统一行尾策略: 仓库内文本文件一律按 LF 存储, 避免跨平台提交产生整文件 diff 噪声
+* text=auto eol=lf
+
+# Windows 批处理 / PowerShell 脚本保持 CRLF, 防止 cmd.exe 与旧版解析器异常
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# 二进制文件: 不做行尾转换, 不参与文本 diff 与合并
+*.png binary
+*.ico binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.docx binary
+*.doc binary
+*.pdf binary
+*.xlsx binary
+*.exe binary
+*.dll binary
+*.pdb binary
+*.gguf binary
+*.zip binary
+*.7z binary
