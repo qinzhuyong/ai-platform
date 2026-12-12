@@ -41,7 +41,7 @@ if "!BRANCH!"=="" (
 echo branch: !BRANCH!
 
 echo [2/6] pull from github only
-call :retry_fetch
+call :retry_fetch github
 if errorlevel 1 goto :fail
 call :retry_pull
 if errorlevel 1 goto :fail
@@ -68,6 +68,9 @@ if errorlevel 1 goto :fail
 
 echo [6/6] verify
 git log --oneline -1
+echo refresh tracking refs
+call :retry_fetch gitee
+call :retry_fetch origin
 echo github HEAD:
 call :retry_ls github
 echo gitee HEAD:
@@ -76,16 +79,17 @@ echo [OK] sync finished
 exit /b 0
 
 :retry_fetch
+set "RM=%~1"
 set /a N=0
 :fetch_try
 set /a N+=1
-git fetch github --prune
+git fetch !RM! --prune
 if not errorlevel 1 exit /b 0
 if !N! GEQ %RETRIES% (
-    echo [ERROR] git fetch failed after !N! attempts, check your network
+    echo [ERROR] git fetch !RM! failed after !N! attempts, check your network
     exit /b 1
 )
-echo [WARN] git fetch failed ^(attempt !N!/%RETRIES%^), retry in %RETRY_WAIT%s ...
+echo [WARN] git fetch !RM! failed ^(attempt !N!/%RETRIES%^), retry in %RETRY_WAIT%s ...
 call :sleep %RETRY_WAIT%
 goto :fetch_try
 
