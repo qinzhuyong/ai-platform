@@ -4,8 +4,8 @@ cd /d "%~dp0.."
 
 set "GITHUB_URL=https://github.com/qinzhuyong/ai-platform.git"
 set "GITEE_URL=https://gitee.com/the-power-of-the-sword/ai-platform.git"
-set "RETRIES=4"
-set "RETRY_WAIT=5"
+set "RETRIES=5"
+set "RETRY_WAIT=8"
 
 echo ============================================================
 echo  ai-platform dual-remote sync
@@ -13,8 +13,8 @@ echo  pull: github only    push: github + gitee
 echo  network retry: %RETRIES% attempts, %RETRY_WAIT%s interval
 echo ============================================================
 
-git rev-parse --git-dir >nul 2>&1
-if errorlevel 1 (
+for /f "delims=" %%g in ('git rev-parse --absolute-git-dir 2^>nul') do set "GITDIR=%%g"
+if "!GITDIR!"=="" (
     echo [ERROR] not a git repository: %CD%
     exit /b 1
 )
@@ -43,11 +43,8 @@ echo branch: !BRANCH!
 echo [2/6] pull from github only
 call :retry_fetch
 if errorlevel 1 goto :fail
-git pull --rebase --autostash github "!BRANCH!"
-if errorlevel 1 (
-    echo [HINT] pull/rebase failed, resolve conflicts then run: git rebase --continue
-    goto :fail
-)
+call :retry_pull
+if errorlevel 1 goto :fail
 
 echo [3/6] stage and commit local changes
 git add -A
@@ -85,12 +82,32 @@ set /a N+=1
 git fetch github --prune
 if not errorlevel 1 exit /b 0
 if !N! GEQ %RETRIES% (
-    echo [ERROR] git fetch failed after !N! attempts
+    echo [ERROR] git fetch failed after !N! attempts, check your network
     exit /b 1
 )
 echo [WARN] git fetch failed ^(attempt !N!/%RETRIES%^), retry in %RETRY_WAIT%s ...
 timeout /t %RETRY_WAIT% /nobreak >nul
 goto :fetch_try
+
+:retry_pull
+set /a N=0
+:pull_try
+set /a N+=1
+git pull --rebase --autostash github "!BRANCH!"
+if not errorlevel 1 exit /b 0
+if exist "!GITDIR!\rebase-merge" goto :pull_conflict
+if exist "!GITDIR!\rebase-apply" goto :pull_conflict
+if !N! GEQ %RETRIES% (
+    echo [ERROR] git pull failed after !N! attempts, check your network
+    exit /b 1
+)
+echo [WARN] git pull failed ^(attempt !N!/%RETRIES%^), retry in %RETRY_WAIT%s ...
+timeout /t %RETRY_WAIT% /nobreak >nul
+goto :pull_try
+
+:pull_conflict
+echo [HINT] rebase conflict detected, resolve it then run: git rebase --continue
+exit /b 1
 
 :retry_push
 set "RM=%~1"
@@ -100,7 +117,7 @@ set /a N+=1
 git push "!RM!" "!BRANCH!"
 if not errorlevel 1 exit /b 0
 if !N! GEQ %RETRIES% (
-    echo [ERROR] git push !RM! failed after !N! attempts
+    echo [ERROR] git push !RM! failed after !N! attempts, check your network
     exit /b 1
 )
 echo [WARN] git push !RM! failed ^(attempt !N!/%RETRIES%^), retry in %RETRY_WAIT%s ...
