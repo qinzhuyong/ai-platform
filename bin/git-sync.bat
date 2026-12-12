@@ -86,7 +86,7 @@ if !N! GEQ %RETRIES% (
     exit /b 1
 )
 echo [WARN] git fetch failed ^(attempt !N!/%RETRIES%^), retry in %RETRY_WAIT%s ...
-timeout /t %RETRY_WAIT% /nobreak >nul
+call :sleep %RETRY_WAIT%
 goto :fetch_try
 
 :retry_pull
@@ -102,7 +102,7 @@ if !N! GEQ %RETRIES% (
     exit /b 1
 )
 echo [WARN] git pull failed ^(attempt !N!/%RETRIES%^), retry in %RETRY_WAIT%s ...
-timeout /t %RETRY_WAIT% /nobreak >nul
+call :sleep %RETRY_WAIT%
 goto :pull_try
 
 :pull_conflict
@@ -121,7 +121,7 @@ if !N! GEQ %RETRIES% (
     exit /b 1
 )
 echo [WARN] git push !RM! failed ^(attempt !N!/%RETRIES%^), retry in %RETRY_WAIT%s ...
-timeout /t %RETRY_WAIT% /nobreak >nul
+call :sleep %RETRY_WAIT%
 goto :push_try
 
 :retry_ls
@@ -135,8 +135,13 @@ if !N! GEQ %RETRIES% (
     echo [WARN] git ls-remote !RM! failed, skip verify
     exit /b 0
 )
-timeout /t %RETRY_WAIT% /nobreak >nul
+call :sleep %RETRY_WAIT%
 goto :ls_try
+
+:sleep
+set /a SL=%~1+1
+ping -n !SL! -w 1000 127.0.0.1 >nul 2>&1
+exit /b 0
 
 :fail
 echo [ERROR] sync aborted, please check the output above
