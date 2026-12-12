@@ -1,6 +1,7 @@
 ﻿param(
     [Parameter(Mandatory = $true)][string]$ExePath,
-    [Parameter(Mandatory = $true)][string]$PngPath,
+    [string]$PngPath = '',
+    [switch]$Verify,
     [string]$BackupDir = ''
 )
 
@@ -8,6 +9,35 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
 if (-not (Test-Path -LiteralPath $ExePath)) { throw "缺少目标 exe: $ExePath" }
+if ($Verify) {
+    Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+public static class IconProbe {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr LoadLibraryExW(string pFileName, IntPtr hFile, uint dwFlags);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool FreeLibrary(IntPtr hModule);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    public static extern IntPtr FindResourceW(IntPtr hModule, IntPtr lpName, IntPtr lpType);
+}
+"@
+    $RT_GROUP_ICON = [IntPtr]14
+    $found = $false
+    $h = [IconProbe]::LoadLibraryExW($ExePath, [IntPtr]::Zero, 0x2)
+    if ($h -eq [IntPtr]::Zero) { throw "无法加载 exe 以检查资源: $ExePath" }
+    try {
+        for ($id = 1; $id -le 16; $id++) {
+            if ([IconProbe]::FindResourceW($h, [IntPtr]$id, $RT_GROUP_ICON) -ne [IntPtr]::Zero) { $found = $true; break }
+        }
+    } finally {
+        [void][IconProbe]::FreeLibrary($h)
+    }
+    if (-not $found) { throw "exe 未嵌入图标资源 (RT_GROUP_ICON): $ExePath" }
+    Write-Output "图标资源校验通过 (RT_GROUP_ICON): $ExePath"
+    exit 0
+}
+if ($PngPath -eq '') { throw "缺少图标源文件: PngPath 未提供" }
 if (-not (Test-Path -LiteralPath $PngPath)) { throw "缺少图标源文件: $PngPath" }
 
 $src = [System.Drawing.Image]::FromFile($PngPath)

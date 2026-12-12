@@ -61,10 +61,18 @@ if exist "%LLAMA_DIR%\llama-server.exe" (
     echo        [警告] 未找到 "%LLAMA_DIR%\llama-server.exe", 请检查 llama.cpp 部署
 )
 
-echo [6/6] 注入图标到 "%MAIN_EXE%"
-if not exist "%ICON_PNG%" ( echo [失败] 未找到图标源 %ICON_PNG% & exit /b 1 )
-powershell -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_DIR%set-exe-icon.ps1" -ExePath "%MAIN_EXE%" -PngPath "%ICON_PNG%"
-if errorlevel 1 ( echo [失败] 图标注入失败 & exit /b 1 )
+echo [6/6] 校验图标资源 "%MAIN_EXE%"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_DIR%set-exe-icon.ps1" -ExePath "%MAIN_EXE%" -Verify
+if errorlevel 1 (
+    echo        [警告] 未检测到嵌入图标, 回退为构建后注入
+    if not exist "%ICON_PNG%" ( echo [失败] 未找到图标源 %ICON_PNG% & exit /b 1 )
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_DIR%set-exe-icon.ps1" -ExePath "%MAIN_EXE%" -PngPath "%ICON_PNG%"
+    if errorlevel 1 ( echo [失败] 图标注入失败 & exit /b 1 )
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%SCRIPT_DIR%set-exe-icon.ps1" -ExePath "%MAIN_EXE%" -Verify
+    if errorlevel 1 ( echo [失败] 图标注入后校验仍失败 & exit /b 1 )
+) else (
+    echo        图标已在编译期由 build.rs 嵌入, 校验通过
+)
 
 echo.
 echo ================================================
